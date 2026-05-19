@@ -1,0 +1,7 @@
+target/
+*.class
+*.log
+.env.local
+out/
+.env
+.idea

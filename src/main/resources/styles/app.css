@@ -1,0 +1,52 @@
+.root {
+    -fx-font-family: "Segoe UI", Arial, sans-serif;
+    -fx-font-size: 13px;
+    -fx-background-color: #f6f7f9;
+}
+
+.top-bar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #d8dde6;
+    -fx-border-width: 0 0 1 0;
+}
+
+.title {
+    -fx-font-size: 18px;
+    -fx-font-weight: 700;
+    -fx-text-fill: #1f2937;
+}
+
+.hint {
+    -fx-text-fill: #5b6472;
+}
+
+.form-label {
+    -fx-font-weight: 600;
+    -fx-text-fill: #344054;
+}
+
+.sidebar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #d8dde6;
+    -fx-border-width: 0 1 0 0;
+}
+
+.content-pane {
+    -fx-background-color: #ffffff;
+}
+
+.status-ok {
+    -fx-text-fill: #0f766e;
+    -fx-font-weight: 600;
+}
+
+.status-error {
+    -fx-text-fill: #b42318;
+    -fx-font-weight: 600;
+}
+
+.toolbar {
+    -fx-background-color: #ffffff;
+    -fx-border-color: #e3e7ee;
+    -fx-border-width: 0 0 1 0;
+}
