@@ -417,7 +417,8 @@ public final class AppCatalog {
                         LEFT JOIN technologist te ON te.employee_id = e.employee_id
                         LEFT JOIN technician tc ON tc.employee_id = e.employee_id
                         LEFT JOIN worker wr ON wr.employee_id = e.employee_id
-                        WHERE (:employee_type IS NULL OR e.employee_type = CAST(:employee_type AS employee_type_enum))
+                        WHERE (:employee_type::employee_type_enum IS NULL
+                               OR e.employee_type = :employee_type::employee_type_enum)
                           AND (:workshop_id IS NULL OR e.workshop_id = :workshop_id)
                         ORDER BY w.name, e.employee_type, e.last_name, e.first_name
                         """, List.of(
@@ -644,7 +645,8 @@ public final class AppCatalog {
                           AND t.start_datetime <= :period_end
                           AND (t.end_datetime IS NULL OR t.end_datetime >= :period_start)
                           AND (:category_id IS NULL OR pc.category_id = :category_id)
-                          AND (:product_serial IS NULL OR p.serial_number ILIKE '%' || :product_serial || '%')
+                          AND (CAST(:product_serial AS text) IS NULL
+                               OR p.serial_number ILIKE '%' || CAST(:product_serial AS text) || '%')
                         GROUP BY pc.name, e.employee_id, e.last_name, e.first_name, e.middle_name, tr.qualification, tr.clearance_level
                         ORDER BY pc.name, e.last_name
                         """, List.of(
@@ -677,7 +679,8 @@ public final class AppCatalog {
                           AND t.start_datetime <= :period_end
                           AND (t.end_datetime IS NULL OR t.end_datetime >= :period_start)
                           AND (:category_id IS NULL OR pc.category_id = :category_id)
-                          AND (:product_serial IS NULL OR p.serial_number ILIKE '%' || :product_serial || '%')
+                          AND (CAST(:product_serial AS text) IS NULL
+                               OR p.serial_number ILIKE '%' || CAST(:product_serial AS text) || '%')
                         GROUP BY e.equipment_id, e.name, e.equipment_type, e.status
                         ORDER BY e.name, количество_использований DESC
                         """, List.of(
