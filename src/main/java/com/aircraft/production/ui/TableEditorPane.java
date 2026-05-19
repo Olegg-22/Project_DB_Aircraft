@@ -11,6 +11,8 @@ import com.aircraft.production.model.TableConfig;
 import com.aircraft.production.model.TableRow;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.collections.FXCollections;
+import javafx.collections.ObservableList;
+import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
@@ -66,7 +68,10 @@ public final class TableEditorPane extends BorderPane {
     private final Button addButton = new Button("Добавить");
     private final Button editButton = new Button("Изменить");
     private final Button deleteButton = new Button("Удалить");
+    private final TextField searchField = new TextField();
     private final Label countLabel = UiUtil.hint("");
+    private final ObservableList<TableRow> tableRows = FXCollections.observableArrayList();
+    private final FilteredList<TableRow> filteredRows = new FilteredList<>(tableRows, row -> true);
 
     private TableConfig currentTable;
 
@@ -80,10 +85,21 @@ public final class TableEditorPane extends BorderPane {
     private void build() {
         tableList.setItems(FXCollections.observableArrayList(tables));
         tableList.getStyleClass().add("sidebar");
+        tableList.setPlaceholder(new Label("Для этой роли нет доступных таблиц"));
         tableList.getSelectionModel().selectedItemProperty().addListener((ignored, oldValue, table) -> showTable(table));
 
         titleLabel.getStyleClass().add("title");
-        HBox toolbar = new HBox(8, refreshButton, addButton, editButton, deleteButton, countLabel);
+        searchField.setPromptText("Поиск по открытой таблице");
+        searchField.getStyleClass().add("search-field");
+        searchField.textProperty().addListener((ignored, oldValue, newValue) -> applyFilter(newValue));
+        HBox.setHgrow(searchField, Priority.ALWAYS);
+
+        refreshButton.getStyleClass().add("secondary-button");
+        addButton.getStyleClass().add("primary-button");
+        editButton.getStyleClass().add("secondary-button");
+        deleteButton.getStyleClass().add("danger-button");
+
+        HBox toolbar = new HBox(8, searchField, refreshButton, addButton, editButton, deleteButton, countLabel);
         toolbar.getStyleClass().add("toolbar");
         toolbar.setPadding(new Insets(10, 0, 10, 0));
 
@@ -91,6 +107,9 @@ public final class TableEditorPane extends BorderPane {
         addButton.setOnAction(event -> addRow());
         editButton.setOnAction(event -> editRow());
         deleteButton.setOnAction(event -> deleteRow());
+        tableView.setItems(filteredRows);
+        tableView.setPlaceholder(new Label("Нет данных для отображения"));
+        tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
 
         VBox content = new VBox(8, titleLabel, helpLabel, toolbar, tableView);
         content.getStyleClass().add("content-pane");
@@ -110,7 +129,8 @@ public final class TableEditorPane extends BorderPane {
     private void showTable(TableConfig table) {
         currentTable = table;
         tableView.getColumns().clear();
-        tableView.getItems().clear();
+        tableRows.clear();
+        searchField.clear();
         if (table == null) {
             titleLabel.setText("Выберите таблицу");
             helpLabel.setText("");
@@ -138,8 +158,8 @@ public final class TableEditorPane extends BorderPane {
                 rows.add(new TableRow(raw, display));
             }
             fillTableColumns(currentTable);
-            tableView.setItems(FXCollections.observableArrayList(rows));
-            countLabel.setText("Строк: " + rows.size());
+            tableRows.setAll(rows);
+            applyFilter(searchField.getText());
         } catch (SQLException e) {
             UiUtil.error("Не удалось загрузить таблицу", DbErrors.userMessage(e));
         }
@@ -155,7 +175,31 @@ public final class TableEditorPane extends BorderPane {
             column.setCellValueFactory(data -> new ReadOnlyObjectWrapper<>(
                     ResultTables.format(data.getValue().displayValues().get(columnConfig.name()))));
             column.setPrefWidth(Math.max(120, columnConfig.label().length() * 11.0));
+            column.setMinWidth(96);
             tableView.getColumns().add(column);
+        }
+    }
+
+    private void applyFilter(String filter) {
+        String needle = filter == null ? "" : filter.trim().toLowerCase();
+        filteredRows.setPredicate(row -> {
+            if (needle.isBlank()) {
+                return true;
+            }
+            return row.displayValues().values().stream()
+                    .map(ResultTables::format)
+                    .map(String::valueOf)
+                    .map(String::toLowerCase)
+                    .anyMatch(value -> value.contains(needle));
+        });
+        updateCount();
+    }
+
+    private void updateCount() {
+        if (filteredRows.size() == tableRows.size()) {
+            countLabel.setText("Строк: " + tableRows.size());
+        } else {
+            countLabel.setText("Найдено: " + filteredRows.size() + " из " + tableRows.size());
         }
     }
 
@@ -219,7 +263,7 @@ public final class TableEditorPane extends BorderPane {
         Map<ColumnConfig, Node> editors = new LinkedHashMap<>();
         int formRow = 0;
         for (ColumnConfig column : currentTable.columns()) {
-            if (inserting && column.isAutoGenerated()) {
+            if (column.isAutoGenerated()) {
                 continue;
             }
             Node editor = createColumnEditor(column, row == null ? null : row.rawValues().get(column.name()));
@@ -287,6 +331,7 @@ public final class TableEditorPane extends BorderPane {
         }
         if (column.kind() == ColumnKind.ENUM) {
             ComboBox<String> comboBox = new ComboBox<>(FXCollections.observableArrayList(column.enumValues()));
+            comboBox.setConverter(ReadableValues.enumConverter());
             comboBox.setMaxWidth(Double.MAX_VALUE);
             if (!column.isRequired()) {
                 comboBox.getItems().add(0, "");
@@ -702,6 +747,7 @@ public final class TableEditorPane extends BorderPane {
         ComboBox<String> typeBox = new ComboBox<>(FXCollections.observableArrayList(
                 "engineer", "technologist", "technician", "worker"));
         typeBox.setMaxWidth(Double.MAX_VALUE);
+        typeBox.setConverter(ReadableValues.enumConverter());
         typeBox.setValue(inserting ? "worker" : value(row, "employee_type"));
         typeBox.setDisable(!inserting);
         ComboBox<LookupOption> workshopBox = lookupBox("workshop", true, raw(row, "workshop_id"));
@@ -790,6 +836,7 @@ public final class TableEditorPane extends BorderPane {
             ComboBox<String> specialty = new ComboBox<>(FXCollections.observableArrayList(
                     "assembler", "turner", "locksmith", "welder", "other"));
             specialty.setMaxWidth(Double.MAX_VALUE);
+            specialty.setConverter(ReadableValues.enumConverter());
             specialty.setValue(Objects.toString(values.getOrDefault("worker_specialty", "assembler"), "assembler"));
             TextField grade = new TextField(Objects.toString(values.get("grade"), ""));
             grade.setPromptText("1-6");

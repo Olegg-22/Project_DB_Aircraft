@@ -41,20 +41,41 @@ public final class AppCatalog {
                 """));
         lookups.put("employee", new LookupDef("employee", """
                 SELECT e.employee_id AS id,
-                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' [' || e.employee_type || ']' AS label
+                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '')
+                       || ' / ' || CASE e.employee_type::text
+                           WHEN 'engineer' THEN 'инженер'
+                           WHEN 'technologist' THEN 'технолог'
+                           WHEN 'technician' THEN 'техник'
+                           WHEN 'worker' THEN 'рабочий'
+                           ELSE e.employee_type::text
+                       END AS label
                 FROM employee e
                 ORDER BY e.last_name, e.first_name, e.middle_name
                 """));
         lookups.put("employee_itr", new LookupDef("employee_itr", """
                 SELECT e.employee_id AS id,
-                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' [' || e.employee_type || ']' AS label
+                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '')
+                       || ' / ' || CASE e.employee_type::text
+                           WHEN 'engineer' THEN 'инженер'
+                           WHEN 'technologist' THEN 'технолог'
+                           WHEN 'technician' THEN 'техник'
+                           ELSE e.employee_type::text
+                       END AS label
                 FROM employee e
                 WHERE e.employee_type IN ('engineer', 'technologist', 'technician')
                 ORDER BY e.last_name, e.first_name, e.middle_name
                 """));
         lookups.put("employee_worker", new LookupDef("employee_worker", """
                 SELECT e.employee_id AS id,
-                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' / ' || w.worker_specialty AS label
+                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '')
+                       || ' / ' || CASE w.worker_specialty::text
+                           WHEN 'assembler' THEN 'сборщик'
+                           WHEN 'turner' THEN 'токарь'
+                           WHEN 'locksmith' THEN 'слесарь'
+                           WHEN 'welder' THEN 'сварщик'
+                           WHEN 'other' THEN 'другая'
+                           ELSE w.worker_specialty::text
+                       END AS label
                 FROM worker w
                 JOIN employee e ON e.employee_id = w.employee_id
                 ORDER BY e.last_name, e.first_name, e.middle_name
@@ -96,7 +117,13 @@ public final class AppCatalog {
                 ORDER BY pc.name, pt.name
                 """));
         lookups.put("product", new LookupDef("product", """
-                SELECT p.product_id AS id, p.serial_number || ' / ' || pt.name || ' [' || p.status || ']' AS label
+                SELECT p.product_id AS id,
+                       p.serial_number || ' / ' || pt.name || ' / ' || CASE p.status::text
+                           WHEN 'in_assembly' THEN 'на сборке'
+                           WHEN 'in_testing' THEN 'на испытаниях'
+                           WHEN 'completed' THEN 'завершено'
+                           ELSE p.status::text
+                       END AS label
                 FROM product p
                 JOIN product_type pt ON pt.product_type_id = p.product_type_id
                 ORDER BY p.serial_number
@@ -116,12 +143,23 @@ public final class AppCatalog {
                 ORDER BY pt.name, ap.step_order
                 """));
         lookups.put("laboratory", new LookupDef("laboratory", """
-                SELECT laboratory_id AS id, name || ' / ' || lab_type AS label
+                SELECT laboratory_id AS id,
+                       name || ' / ' || CASE lab_type::text
+                           WHEN 'laboratory' THEN 'лаборатория'
+                           WHEN 'polygon' THEN 'полигон'
+                           ELSE lab_type::text
+                       END AS label
                 FROM laboratory
                 ORDER BY name
                 """));
         lookups.put("equipment", new LookupDef("equipment", """
-                SELECT e.equipment_id AS id, l.name || ' / ' || e.name || ' [' || e.status || ']' AS label
+                SELECT e.equipment_id AS id,
+                       l.name || ' / ' || e.name || ' / ' || CASE e.status::text
+                           WHEN 'operational' THEN 'в работе'
+                           WHEN 'maintenance' THEN 'обслуживание'
+                           WHEN 'decommissioned' THEN 'списано'
+                           ELSE e.status::text
+                       END AS label
                 FROM equipment e
                 JOIN laboratory l ON l.laboratory_id = e.laboratory_id
                 ORDER BY l.name, e.name
@@ -142,7 +180,13 @@ public final class AppCatalog {
                 """));
         lookups.put("test", new LookupDef("test", """
                 SELECT t.test_id AS id,
-                       p.serial_number || ' / ' || tt.name || ' [' || t.status || ']' AS label
+                       p.serial_number || ' / ' || tt.name || ' / ' || CASE t.status::text
+                           WHEN 'pending' THEN 'ожидает'
+                           WHEN 'in_progress' THEN 'в работе'
+                           WHEN 'passed' THEN 'пройдено'
+                           WHEN 'failed' THEN 'не пройдено'
+                           ELSE t.status::text
+                       END AS label
                 FROM test t
                 JOIN product p ON p.product_id = t.product_id
                 JOIN test_plan tp ON tp.plan_test_id = t.plan_test_id
@@ -256,7 +300,7 @@ public final class AppCatalog {
                 ), "name"),
                 new TableConfig("product_type_attribute_value", "Значения атрибутов видов", "Значения специфических атрибутов конкретного вида изделия.", master, List.of(
                         fkPk("product_type_id", "Вид изделия", "product_type", productTypeDisplay()).required(),
-                        fkPk("attribute_id", "Атрибут", "category_attribute", attributeDisplay()).required(),
+                        fkPk("attribute_id", "Атрибут", "category_attribute", attributeNameDisplay()).required(),
                         text("value_text", "Значение").required()
                 ), "product_type_id, attribute_id"),
                 new TableConfig("product", "Изделия", "Экземпляры изделий с серийными номерами и статусом.", master, List.of(
@@ -340,8 +384,7 @@ public final class AppCatalog {
                 new QueryDefinition("1", "Виды изделий по цеху и категории",
                         "Показывает виды изделий отдельной категории или все виды изделий по цеху/предприятию.",
                         new Role[]{Role.MASTER}, """
-                        SELECT pt.product_type_id AS id_вида,
-                               pt.name AS вид_изделия,
+                        SELECT pt.name AS вид_изделия,
                                pc.name AS категория,
                                pgc.name AS общая_категория,
                                w.name AS цех
@@ -360,8 +403,7 @@ public final class AppCatalog {
                         "Число и перечень собранных изделий по цеху, участку, категории или всему предприятию.",
                         new Role[]{Role.MASTER}, """
                         WITH filtered AS (
-                            SELECT DISTINCT p.product_id,
-                                   p.serial_number,
+                            SELECT DISTINCT p.serial_number,
                                    pt.name AS вид_изделия,
                                    pc.name AS категория,
                                    w.name AS цех,
@@ -384,7 +426,6 @@ public final class AppCatalog {
                               ))
                         )
                         SELECT COUNT(*) OVER () AS количество,
-                               product_id,
                                serial_number AS серийный_номер,
                                вид_изделия,
                                категория,
@@ -402,8 +443,7 @@ public final class AppCatalog {
                 new QueryDefinition("3", "Кадровый состав",
                         "Сотрудники предприятия или выбранного цеха с фильтром по типу.",
                         new Role[]{Role.EMPLOYER}, """
-                        SELECT e.employee_id AS id_сотрудника,
-                               e.last_name AS фамилия,
+                        SELECT e.last_name AS фамилия,
                                e.first_name AS имя,
                                e.middle_name AS отчество,
                                e.employee_type AS тип_сотрудника,
@@ -429,7 +469,6 @@ public final class AppCatalog {
                         "Перечень участков указанного цеха или всего предприятия и их начальники.",
                         new Role[]{Role.EMPLOYER}, """
                         SELECT COUNT(*) OVER () AS количество_участков,
-                               s.section_id AS id_участка,
                                s.name AS участок,
                                w.name AS цех,
                                e.last_name AS фамилия_начальника,
@@ -517,7 +556,6 @@ public final class AppCatalog {
                                s.name AS участок,
                                pc.name AS категория,
                                pt.name AS вид_изделия,
-                               p.product_id AS id_изделия,
                                p.serial_number AS серийный_номер,
                                apl.step_order AS номер_этапа,
                                wt.name AS текущая_работа,
@@ -623,7 +661,6 @@ public final class AppCatalog {
                         "Испытатели, участвовавшие в испытаниях изделия, категории или всех изделий в лаборатории.",
                         new Role[]{Role.TESTER}, """
                         SELECT pc.name AS категория_изделия,
-                               e.employee_id AS id_сотрудника,
                                e.last_name AS фамилия,
                                e.first_name AS имя,
                                e.middle_name AS отчество,
@@ -659,8 +696,7 @@ public final class AppCatalog {
                 new QueryDefinition("13", "Оборудование испытаний",
                         "Оборудование, использованное при испытаниях изделия, категории или всех изделий.",
                         new Role[]{Role.TESTER}, """
-                        SELECT e.equipment_id AS id_оборудования,
-                               e.name AS оборудование,
+                        SELECT e.name AS оборудование,
                                e.equipment_type AS тип_оборудования,
                                e.status AS статус,
                                COUNT(DISTINCT t.test_id) AS количество_использований,
@@ -697,7 +733,6 @@ public final class AppCatalog {
                             SELECT DISTINCT ws.name AS цех,
                                    pc.name AS категория,
                                    pt.name AS вид_изделия,
-                                   p.product_id AS id_изделия,
                                    p.serial_number AS серийный_номер,
                                    p.assembly_start_date AS дата_начала_сборки
                             FROM product p
@@ -718,7 +753,6 @@ public final class AppCatalog {
                                цех,
                                категория,
                                вид_изделия,
-                               id_изделия,
                                серийный_номер,
                                дата_начала_сборки
                         FROM current_products
@@ -732,7 +766,7 @@ public final class AppCatalog {
     }
 
     private static ColumnConfig id(String name, String label) {
-        return ColumnConfig.of(name, label, ColumnKind.INTEGER).primaryKey().autoGenerated();
+        return ColumnConfig.of(name, label, ColumnKind.INTEGER).primaryKey().autoGenerated().hidden();
     }
 
     private static ColumnConfig text(String name, String label) {
@@ -780,11 +814,11 @@ public final class AppCatalog {
     }
 
     public static String employeeDisplay() {
-        return "(SELECT e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' [' || e.employee_type || ']' FROM employee e WHERE e.employee_id = %s)";
+        return "(SELECT e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' / ' || CASE e.employee_type::text WHEN 'engineer' THEN 'инженер' WHEN 'technologist' THEN 'технолог' WHEN 'technician' THEN 'техник' WHEN 'worker' THEN 'рабочий' ELSE e.employee_type::text END FROM employee e WHERE e.employee_id = %s)";
     }
 
     public static String workerDisplay() {
-        return "(SELECT e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' / ' || w.worker_specialty FROM worker w JOIN employee e ON e.employee_id = w.employee_id WHERE w.employee_id = %s)";
+        return "(SELECT e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '') || ' / ' || CASE w.worker_specialty::text WHEN 'assembler' THEN 'сборщик' WHEN 'turner' THEN 'токарь' WHEN 'locksmith' THEN 'слесарь' WHEN 'welder' THEN 'сварщик' WHEN 'other' THEN 'другая' ELSE w.worker_specialty::text END FROM worker w JOIN employee e ON e.employee_id = w.employee_id WHERE w.employee_id = %s)";
     }
 
     public static String brigadeDisplay() {
@@ -803,12 +837,16 @@ public final class AppCatalog {
         return "(SELECT pc.name || ' / ' || ca.attribute_name FROM category_attribute ca JOIN product_category pc ON pc.category_id = ca.category_id WHERE ca.attribute_id = %s)";
     }
 
+    public static String attributeNameDisplay() {
+        return "(SELECT ca.attribute_name FROM category_attribute ca WHERE ca.attribute_id = %s)";
+    }
+
     public static String productTypeDisplay() {
         return "(SELECT pt.name || ' / ' || pc.name FROM product_type pt JOIN product_category pc ON pc.category_id = pt.category_id WHERE pt.product_type_id = %s)";
     }
 
     public static String productDisplay() {
-        return "(SELECT p.serial_number || ' / ' || pt.name || ' [' || p.status || ']' FROM product p JOIN product_type pt ON pt.product_type_id = p.product_type_id WHERE p.product_id = %s)";
+        return "(SELECT p.serial_number || ' / ' || pt.name || ' / ' || CASE p.status::text WHEN 'in_assembly' THEN 'на сборке' WHEN 'in_testing' THEN 'на испытаниях' WHEN 'completed' THEN 'завершено' ELSE p.status::text END FROM product p JOIN product_type pt ON pt.product_type_id = p.product_type_id WHERE p.product_id = %s)";
     }
 
     public static String workTypeDisplay() {
@@ -820,11 +858,11 @@ public final class AppCatalog {
     }
 
     public static String laboratoryDisplay() {
-        return "(SELECT l.name || ' / ' || l.lab_type FROM laboratory l WHERE l.laboratory_id = %s)";
+        return "(SELECT l.name || ' / ' || CASE l.lab_type::text WHEN 'laboratory' THEN 'лаборатория' WHEN 'polygon' THEN 'полигон' ELSE l.lab_type::text END FROM laboratory l WHERE l.laboratory_id = %s)";
     }
 
     public static String equipmentDisplay() {
-        return "(SELECT l.name || ' / ' || e.name || ' [' || e.status || ']' FROM equipment e JOIN laboratory l ON l.laboratory_id = e.laboratory_id WHERE e.equipment_id = %s)";
+        return "(SELECT l.name || ' / ' || e.name || ' / ' || CASE e.status::text WHEN 'operational' THEN 'в работе' WHEN 'maintenance' THEN 'обслуживание' WHEN 'decommissioned' THEN 'списано' ELSE e.status::text END FROM equipment e JOIN laboratory l ON l.laboratory_id = e.laboratory_id WHERE e.equipment_id = %s)";
     }
 
     public static String testTypeDisplay() {
@@ -836,7 +874,7 @@ public final class AppCatalog {
     }
 
     public static String testDisplay() {
-        return "(SELECT p.serial_number || ' / ' || tt.name || ' [' || t.status || ']' FROM test t JOIN product p ON p.product_id = t.product_id JOIN test_plan tp ON tp.plan_test_id = t.plan_test_id JOIN test_type tt ON tt.test_type_id = tp.test_type_id WHERE t.test_id = %s)";
+        return "(SELECT p.serial_number || ' / ' || tt.name || ' / ' || CASE t.status::text WHEN 'pending' THEN 'ожидает' WHEN 'in_progress' THEN 'в работе' WHEN 'passed' THEN 'пройдено' WHEN 'failed' THEN 'не пройдено' ELSE t.status::text END FROM test t JOIN product p ON p.product_id = t.product_id JOIN test_plan tp ON tp.plan_test_id = t.plan_test_id JOIN test_type tt ON tt.test_type_id = tp.test_type_id WHERE t.test_id = %s)";
     }
 
     public static String testerDisplay() {

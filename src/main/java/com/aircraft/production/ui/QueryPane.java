@@ -60,13 +60,16 @@ public final class QueryPane extends BorderPane {
     private void build() {
         queryList.setItems(FXCollections.observableArrayList(queries));
         queryList.getStyleClass().add("sidebar");
+        queryList.setPlaceholder(new Label("Для этой роли нет доступных запросов"));
         queryList.getSelectionModel().selectedItemProperty().addListener((ignored, oldValue, query) -> showQuery(query));
 
         VBox header = new VBox(6, titleLabel, descriptionLabel);
         titleLabel.getStyleClass().add("title");
 
         HBox actions = new HBox(10, runButton, countLabel);
+        runButton.getStyleClass().add("primary-button");
         runButton.setOnAction(event -> runSelectedQuery());
+        resultTable.setPlaceholder(new Label("Выполните запрос, чтобы увидеть результат"));
 
         VBox content = new VBox(12, header, form, actions, resultTable);
         content.getStyleClass().add("content-pane");
@@ -121,6 +124,7 @@ public final class QueryPane extends BorderPane {
         }
         if (parameter.kind() == ParameterKind.ENUM) {
             ComboBox<String> comboBox = new ComboBox<>(FXCollections.observableArrayList(parameter.enumValues()));
+            comboBox.setConverter(ReadableValues.enumConverter());
             comboBox.setMaxWidth(Double.MAX_VALUE);
             if (!parameter.required()) {
                 comboBox.getItems().add(0, "");

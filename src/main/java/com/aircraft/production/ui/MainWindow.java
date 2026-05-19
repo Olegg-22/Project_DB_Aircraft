@@ -18,6 +18,7 @@ import javafx.scene.control.TabPane;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.VBox;
 
 import java.sql.SQLException;
 import java.util.List;
@@ -30,14 +31,15 @@ public final class MainWindow extends BorderPane {
     private final List<TableConfig> tables;
 
     private final ComboBox<Role> roleBox = new ComboBox<>();
-    private final Label connectionLabel = new Label("Проверка подключения...");
     private final TabPane tabs = new TabPane();
+    private boolean startupConnectionNotified;
 
     public MainWindow(Database database) {
         this.database = database;
         this.lookups = AppCatalog.lookups();
         this.queries = AppCatalog.queries();
         this.tables = AppCatalog.tables();
+        tabs.getStyleClass().add("main-tabs");
 
         buildTopBar();
         buildTabs(Role.EMPLOYER);
@@ -46,26 +48,32 @@ public final class MainWindow extends BorderPane {
     }
 
     private void buildTopBar() {
-        Label title = new Label("Авиастроительное предприятие");
+        Label title = new Label("АСУ авиастроительного предприятия");
         title.getStyleClass().add("title");
+        Label subtitle = new Label("Производство, испытания и кадры в едином рабочем контуре");
+        subtitle.getStyleClass().add("app-subtitle");
+        VBox brand = new VBox(2, title, subtitle);
 
-        Label roleLabel = new Label("Роль:");
+        Label roleLabel = new Label("Рабочее место");
+        roleLabel.getStyleClass().add("role-label");
         roleBox.setItems(FXCollections.observableArrayList(Role.values()));
         roleBox.setValue(Role.EMPLOYER);
+        roleBox.getStyleClass().add("role-box");
         roleBox.valueProperty().addListener((ignored, oldRole, newRole) -> buildTabs(newRole));
 
         HBox spacer = new HBox();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        HBox bar = new HBox(12, title, spacer, roleLabel, roleBox, connectionLabel);
+        HBox bar = new HBox(14, brand, spacer, roleLabel, roleBox);
         bar.getStyleClass().add("top-bar");
         bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setPadding(new Insets(12, 16, 12, 16));
+        bar.setPadding(new Insets(14, 18, 14, 18));
         setTop(bar);
     }
 
     private void buildTabs(Role role) {
         tabs.getTabs().clear();
+        DashboardPane dashboardPane = new DashboardPane(database, role);
         QueryPane queryPane = new QueryPane(database, lookups, queries.stream()
                 .filter(query -> query.availableFor(role))
                 .toList());
@@ -73,11 +81,13 @@ public final class MainWindow extends BorderPane {
                 .filter(table -> table.availableFor(role))
                 .toList());
 
+        Tab dashboardTab = new Tab("Сводка", dashboardPane);
+        dashboardTab.setClosable(false);
         Tab queryTab = new Tab("Запросы", queryPane);
         queryTab.setClosable(false);
         Tab tableTab = new Tab("Таблицы", tablePane);
         tableTab.setClosable(false);
-        tabs.getTabs().addAll(queryTab, tableTab);
+        tabs.getTabs().addAll(dashboardTab, queryTab, tableTab);
     }
 
     private void checkConnectionAsync() {
@@ -85,13 +95,13 @@ public final class MainWindow extends BorderPane {
             try {
                 database.testConnection();
                 Platform.runLater(() -> {
-                    connectionLabel.setText("PostgreSQL подключен");
-                    connectionLabel.getStyleClass().setAll("status-ok");
+                    if (!startupConnectionNotified) {
+                        startupConnectionNotified = true;
+                        UiUtil.info("База данных подключена", "Подключение установлено. Можно работать с данными предприятия.");
+                    }
                 });
             } catch (SQLException e) {
                 Platform.runLater(() -> {
-                    connectionLabel.setText("Нет подключения к БД");
-                    connectionLabel.getStyleClass().setAll("status-error");
                     UiUtil.error("Нет подключения к БД", DbErrors.userMessage(e));
                 });
             }

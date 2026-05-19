@@ -6,6 +6,7 @@ import javafx.collections.FXCollections;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 
+import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
@@ -32,9 +33,15 @@ public final class ResultTables {
         if (value == null) {
             return "";
         }
+        if (value instanceof Boolean bool) {
+            return bool ? "Да" : "Нет";
+        }
+        if (value instanceof Timestamp timestamp) {
+            return TIMESTAMP_FORMAT.format(timestamp.toLocalDateTime());
+        }
         if (value instanceof LocalDateTime dateTime) {
             return TIMESTAMP_FORMAT.format(dateTime);
         }
-        return Objects.toString(value, "");
+        return ReadableValues.label(Objects.toString(value, ""));
     }
 }
