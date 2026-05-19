@@ -109,7 +109,6 @@ public final class TableEditorPane extends BorderPane {
         deleteButton.setOnAction(event -> deleteRow());
         tableView.setItems(filteredRows);
         tableView.setPlaceholder(new Label("Нет данных для отображения"));
-        tableView.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
 
         VBox content = new VBox(8, titleLabel, helpLabel, toolbar, tableView);
         content.getStyleClass().add("content-pane");
@@ -174,7 +173,7 @@ public final class TableEditorPane extends BorderPane {
             TableColumn<TableRow, Object> column = new TableColumn<>(columnConfig.label());
             column.setCellValueFactory(data -> new ReadOnlyObjectWrapper<>(
                     ResultTables.format(data.getValue().displayValues().get(columnConfig.name()))));
-            column.setPrefWidth(Math.max(120, columnConfig.label().length() * 11.0));
+            column.setPrefWidth(Math.min(240, Math.max(120, columnConfig.label().length() * 11.0)));
             column.setMinWidth(96);
             tableView.getColumns().add(column);
         }

@@ -23,7 +23,7 @@ public final class ResultTables {
         for (String columnName : result.columns()) {
             TableColumn<Map<String, Object>, Object> column = new TableColumn<>(columnName);
             column.setCellValueFactory(data -> new ReadOnlyObjectWrapper<>(format(data.getValue().get(columnName))));
-            column.setPrefWidth(Math.max(130, columnName.length() * 11.0));
+            column.setPrefWidth(Math.min(260, Math.max(130, columnName.length() * 11.0)));
             table.getColumns().add(column);
         }
         table.setItems(FXCollections.observableArrayList(result.rows()));

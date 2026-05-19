@@ -96,7 +96,7 @@ public final class QueryPane extends BorderPane {
             return;
         }
 
-        titleLabel.setText(query.id() + ". " + query.title());
+        titleLabel.setText(query.title());
         descriptionLabel.setText(query.description());
         int row = 0;
         for (ParameterConfig parameter : query.parameters()) {

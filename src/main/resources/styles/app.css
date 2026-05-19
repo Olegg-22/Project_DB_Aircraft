@@ -21,10 +21,16 @@
     -fx-border-width: 0 0 1 0;
 }
 
-.title {
+.app-title {
     -fx-font-size: 20px;
     -fx-font-weight: 800;
     -fx-text-fill: #f8fbff;
+}
+
+.title {
+    -fx-font-size: 20px;
+    -fx-font-weight: 800;
+    -fx-text-fill: -app-text;
 }
 
 .app-subtitle {
@@ -299,6 +305,34 @@
     -fx-font-size: 14px;
     -fx-font-weight: 800;
     -fx-text-fill: -app-text;
+}
+
+.action-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+
+.action-card {
+    -fx-background-color: linear-gradient(to bottom right, #ffffff, #f4f8fb);
+    -fx-border-color: #d1dce7;
+    -fx-border-radius: 12;
+    -fx-background-radius: 12;
+    -fx-padding: 18;
+    -fx-effect: dropshadow(gaussian, rgba(15, 42, 67, 0.09), 16, 0.12, 0, 4);
+}
+
+.action-title {
+    -fx-font-size: 17px;
+    -fx-font-weight: 900;
+    -fx-text-fill: #17324a;
+}
+
+.action-row {
+    -fx-background-color: rgba(237, 244, 250, 0.75);
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-border-color: #d7e3ee;
+    -fx-padding: 10;
 }
 
 .split-pane {

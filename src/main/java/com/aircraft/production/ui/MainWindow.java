@@ -48,8 +48,8 @@ public final class MainWindow extends BorderPane {
     }
 
     private void buildTopBar() {
-        Label title = new Label("АСУ авиастроительного предприятия");
-        title.getStyleClass().add("title");
+        Label title = new Label("Авиастроительное предприятие");
+        title.getStyleClass().add("app-title");
         Label subtitle = new Label("Производство, испытания и кадры в едином рабочем контуре");
         subtitle.getStyleClass().add("app-subtitle");
         VBox brand = new VBox(2, title, subtitle);
@@ -74,6 +74,7 @@ public final class MainWindow extends BorderPane {
     private void buildTabs(Role role) {
         tabs.getTabs().clear();
         DashboardPane dashboardPane = new DashboardPane(database, role);
+        QuickActionsPane actionsPane = new QuickActionsPane(database, lookups, role);
         QueryPane queryPane = new QueryPane(database, lookups, queries.stream()
                 .filter(query -> query.availableFor(role))
                 .toList());
@@ -83,11 +84,13 @@ public final class MainWindow extends BorderPane {
 
         Tab dashboardTab = new Tab("Сводка", dashboardPane);
         dashboardTab.setClosable(false);
+        Tab actionsTab = new Tab("Действия", actionsPane);
+        actionsTab.setClosable(false);
         Tab queryTab = new Tab("Запросы", queryPane);
         queryTab.setClosable(false);
         Tab tableTab = new Tab("Таблицы", tablePane);
         tableTab.setClosable(false);
-        tabs.getTabs().addAll(dashboardTab, queryTab, tableTab);
+        tabs.getTabs().addAll(dashboardTab, actionsTab, queryTab, tableTab);
     }
 
     private void checkConnectionAsync() {
