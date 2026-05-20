@@ -13,6 +13,7 @@ import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
+import javafx.collections.transformation.SortedList;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
@@ -72,6 +73,7 @@ public final class TableEditorPane extends BorderPane {
     private final Label countLabel = UiUtil.hint("");
     private final ObservableList<TableRow> tableRows = FXCollections.observableArrayList();
     private final FilteredList<TableRow> filteredRows = new FilteredList<>(tableRows, row -> true);
+    private final SortedList<TableRow> sortedRows = new SortedList<>(filteredRows);
 
     private TableConfig currentTable;
 
@@ -107,7 +109,8 @@ public final class TableEditorPane extends BorderPane {
         addButton.setOnAction(event -> addRow());
         editButton.setOnAction(event -> editRow());
         deleteButton.setOnAction(event -> deleteRow());
-        tableView.setItems(filteredRows);
+        sortedRows.comparatorProperty().bind(tableView.comparatorProperty());
+        tableView.setItems(sortedRows);
         tableView.setPlaceholder(new Label("Нет данных для отображения"));
 
         VBox content = new VBox(8, titleLabel, helpLabel, toolbar, tableView);
