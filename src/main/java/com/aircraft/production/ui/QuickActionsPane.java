@@ -59,9 +59,9 @@ public final class QuickActionsPane extends BorderPane {
         content.getChildren().addAll(title, subtitle, new Separator());
 
         switch (role) {
-            case EMPLOYER -> content.getChildren().add(employerAction());
-            case MASTER -> content.getChildren().add(masterAction());
-            case TESTER -> content.getChildren().add(testerAction());
+            case EMPLOYER -> content.getChildren().addAll(employerAction(), transferEmployeeAction(), dismissEmployeeAction());
+            case MASTER -> content.getChildren().addAll(masterAction(), assemblyStatusAction());
+            case TESTER -> content.getChildren().addAll(testerAction(), testStatusAction(), equipmentStatusAction());
         }
 
         ScrollPane scrollPane = new ScrollPane(content);
@@ -81,9 +81,9 @@ public final class QuickActionsPane extends BorderPane {
 
     private String subtitle() {
         return switch (role) {
-            case EMPLOYER -> "Оформление нового сотрудника одной формой: карточка, профиль и запись кадрового учета.";
-            case MASTER -> "Запуск изделия в сборку: серийный номер, маршрут работ и бригады по этапам.";
-            case TESTER -> "Планирование испытания: изделие, этап плана, испытатель и оборудование лаборатории.";
+            case EMPLOYER -> "Прием, перевод и увольнение сотрудников без ручного перехода между таблицами.";
+            case MASTER -> "Запуск изделия и обновление хода сборки в формах производственного сценария.";
+            case TESTER -> "Планирование испытаний, изменение их состояния и контроль оборудования.";
         };
     }
 
@@ -196,6 +196,192 @@ public final class QuickActionsPane extends BorderPane {
                     VALUES (:employee_id, CAST(:worker_specialty AS worker_specialty_enum), :grade, :brigade_id)
                     """, values);
         }
+    }
+
+    private VBox transferEmployeeAction() {
+        VBox box = actionCard("Перевести сотрудника", "Меняет цех, при необходимости участок или бригаду, и добавляет запись кадрового учета.");
+        GridPane grid = UiUtil.formGrid();
+
+        ComboBox<LookupOption> employeeBox = activeEmployeeBox();
+        ComboBox<LookupOption> workshopBox = lookupBox("workshop", true);
+        ComboBox<LookupOption> sectionBox = new ComboBox<>();
+        ComboBox<LookupOption> brigadeBox = new ComboBox<>();
+        DatePicker transferDate = new DatePicker(LocalDate.now());
+        TextArea notes = new TextArea();
+        notes.setPrefRowCount(2);
+        notes.setPromptText("Основание перевода");
+
+        workshopBox.valueProperty().addListener((ignored, oldValue, newValue) ->
+                loadSectionsForWorkshop(newValue == null ? null : newValue.id(), sectionBox, brigadeBox));
+        sectionBox.valueProperty().addListener((ignored, oldValue, newValue) ->
+                loadBrigadesForSection(newValue == null ? null : newValue.id(), brigadeBox, false));
+        loadSectionsForWorkshop(workshopBox.getValue() == null ? null : workshopBox.getValue().id(), sectionBox, brigadeBox);
+
+        int row = 0;
+        UiUtil.addFormRow(grid, row++, "Сотрудник *", employeeBox);
+        UiUtil.addFormRow(grid, row++, "Новый цех *", workshopBox);
+        UiUtil.addFormRow(grid, row++, "Новый участок", sectionBox);
+        UiUtil.addFormRow(grid, row++, "Новая бригада", brigadeBox);
+        UiUtil.addFormRow(grid, row++, "Дата перевода *", transferDate);
+        UiUtil.addFormRow(grid, row, "Примечание", notes);
+
+        Button save = primaryButton("Оформить перевод");
+        save.setOnAction(event -> {
+            try {
+                transferEmployee(
+                        requiredLookup(employeeBox, "Сотрудник"),
+                        requiredLookup(workshopBox, "Новый цех"),
+                        sectionBox.getValue() == null ? null : sectionBox.getValue().id(),
+                        brigadeBox.getValue() == null ? null : brigadeBox.getValue().id(),
+                        requiredDate(transferDate, "Дата перевода"),
+                        optional(notes));
+                UiUtil.info("Перевод оформлен", "Данные сотрудника обновлены, событие перевода добавлено в учет кадров.");
+            } catch (IllegalArgumentException e) {
+                UiUtil.error("Проверьте данные", e.getMessage());
+            } catch (SQLException e) {
+                UiUtil.error("Не удалось оформить перевод", DbErrors.userMessage(e));
+            }
+        });
+
+        box.getChildren().addAll(grid, actionButtons(save));
+        return box;
+    }
+
+    private void transferEmployee(Object employeeId, Object toWorkshopId, Object toSectionId,
+                                  Object toBrigadeId, Date transferDate, String notes) throws SQLException {
+        Map<String, Object> current = loadEmployeeState(employeeId);
+        String employeeType = Objects.toString(current.get("employee_type"), "");
+        Object fromWorkshopId = current.get("workshop_id");
+        Object fromSectionId = currentSection(employeeId);
+
+        if (isHead(employeeId) && !Objects.equals(String.valueOf(fromWorkshopId), String.valueOf(toWorkshopId))) {
+            throw new IllegalArgumentException("Сотрудник назначен начальником цеха или участка. Сначала назначьте другого начальника, затем оформите перевод.");
+        }
+        if ("worker".equals(employeeType)) {
+            if (toSectionId != null && toBrigadeId == null) {
+                throw new IllegalArgumentException("Для перевода рабочего на участок выберите бригаду этого участка.");
+            }
+            if (toBrigadeId == null && isForeman(employeeId)) {
+                throw new IllegalArgumentException("Рабочий является бригадиром. Сначала назначьте нового бригадира в таблице 'Бригады'.");
+            }
+            if (toBrigadeId != null) {
+                validateBrigadeTarget(toBrigadeId, toWorkshopId, toSectionId);
+                if (isForemanOutsideTarget(employeeId, toBrigadeId)) {
+                    throw new IllegalArgumentException("Рабочий является бригадиром другой бригады. Сначала назначьте нового бригадира в таблице 'Бригады'.");
+                }
+            }
+        }
+
+        database.transaction(connection -> {
+            Map<String, Object> employee = Map.of("employee_id", employeeId, "workshop_id", toWorkshopId);
+            database.update(connection, """
+                    UPDATE employee
+                    SET workshop_id = :workshop_id
+                    WHERE employee_id = :employee_id
+                    """, employee);
+
+            if ("worker".equals(employeeType)) {
+                Map<String, Object> worker = new HashMap<>();
+                worker.put("employee_id", employeeId);
+                worker.put("brigade_id", toBrigadeId);
+                database.update(connection, """
+                        UPDATE worker
+                        SET brigade_id = :brigade_id
+                        WHERE employee_id = :employee_id
+                        """, worker);
+            } else if (toSectionId != null && isMaster(employeeId)) {
+                database.update(connection, """
+                        UPDATE master
+                        SET section_id = :section_id
+                        WHERE employee_id = :employee_id
+                        """, Map.of("employee_id", employeeId, "section_id", toSectionId));
+            }
+
+            Map<String, Object> event = new HashMap<>();
+            event.put("employee_id", employeeId);
+            event.put("event_date", transferDate);
+            event.put("from_workshop_id", fromWorkshopId);
+            event.put("to_workshop_id", toWorkshopId);
+            event.put("from_section_id", fromSectionId);
+            event.put("to_section_id", toSectionId);
+            event.put("notes", notes == null ? "Перевод сотрудника" : notes);
+            database.update(connection, """
+                    INSERT INTO employee_event (employee_id, event_type, event_date,
+                                                from_workshop_id, to_workshop_id,
+                                                from_section_id, to_section_id, notes)
+                    VALUES (:employee_id, 'transfer', :event_date,
+                            :from_workshop_id, :to_workshop_id,
+                            :from_section_id, :to_section_id, :notes)
+                    """, event);
+            return null;
+        });
+    }
+
+    private VBox dismissEmployeeAction() {
+        VBox box = actionCard("Уволить сотрудника", "Ставит дату увольнения, снимает оперативные назначения и добавляет событие кадрового учета.");
+        GridPane grid = UiUtil.formGrid();
+
+        ComboBox<LookupOption> employeeBox = activeEmployeeBox();
+        DatePicker dismissalDate = new DatePicker(LocalDate.now());
+        TextArea notes = new TextArea();
+        notes.setPrefRowCount(2);
+        notes.setPromptText("Основание увольнения");
+
+        int row = 0;
+        UiUtil.addFormRow(grid, row++, "Сотрудник *", employeeBox);
+        UiUtil.addFormRow(grid, row++, "Дата увольнения *", dismissalDate);
+        UiUtil.addFormRow(grid, row, "Примечание", notes);
+
+        Button save = primaryButton("Оформить увольнение");
+        save.setOnAction(event -> {
+            try {
+                dismissEmployee(requiredLookup(employeeBox, "Сотрудник"), requiredDate(dismissalDate, "Дата увольнения"), optional(notes));
+                employeeBox.getItems().clear();
+                employeeBox.getItems().addAll(activeEmployeeBox().getItems());
+                employeeBox.getSelectionModel().selectFirst();
+                UiUtil.info("Увольнение оформлено", "Дата увольнения установлена, текущие назначения сняты, событие добавлено в учет кадров.");
+            } catch (IllegalArgumentException e) {
+                UiUtil.error("Проверьте данные", e.getMessage());
+            } catch (SQLException e) {
+                UiUtil.error("Не удалось оформить увольнение", DbErrors.userMessage(e));
+            }
+        });
+
+        box.getChildren().addAll(grid, actionButtons(save));
+        return box;
+    }
+
+    private void dismissEmployee(Object employeeId, Date dismissalDate, String notes) throws SQLException {
+        Map<String, Object> current = loadEmployeeState(employeeId);
+        Date hireDate = (Date) current.get("hire_date");
+        if (hireDate != null && dismissalDate.before(hireDate)) {
+            throw new IllegalArgumentException("Дата увольнения не может быть раньше даты приема.");
+        }
+        Object fromSectionId = currentSection(employeeId);
+        database.transaction(connection -> {
+            database.update(connection, "UPDATE workshop SET head_id = NULL WHERE head_id = :employee_id", Map.of("employee_id", employeeId));
+            database.update(connection, "UPDATE section SET head_id = NULL WHERE head_id = :employee_id", Map.of("employee_id", employeeId));
+            database.update(connection, "UPDATE brigade SET foreman_id = NULL WHERE foreman_id = :employee_id", Map.of("employee_id", employeeId));
+            database.update(connection, "DELETE FROM master WHERE employee_id = :employee_id", Map.of("employee_id", employeeId));
+            database.update(connection, "UPDATE worker SET brigade_id = NULL WHERE employee_id = :employee_id", Map.of("employee_id", employeeId));
+            database.update(connection, """
+                    UPDATE employee
+                    SET dismissal_date = :dismissal_date
+                    WHERE employee_id = :employee_id
+                    """, Map.of("employee_id", employeeId, "dismissal_date", dismissalDate));
+
+            Map<String, Object> event = new HashMap<>();
+            event.put("employee_id", employeeId);
+            event.put("event_date", dismissalDate);
+            event.put("from_workshop_id", current.get("workshop_id"));
+            event.put("from_section_id", fromSectionId);
+            event.put("notes", notes == null ? "Увольнение сотрудника" : notes);
+            database.update(connection, """
+                    INSERT INTO employee_event (employee_id, event_type, event_date, from_workshop_id, from_section_id, notes)
+                    VALUES (:employee_id, 'dismiss', :event_date, :from_workshop_id, :from_section_id, :notes)
+                    """, event);
+            return null;
+        });
     }
 
     private VBox masterAction() {
@@ -313,6 +499,143 @@ public final class QuickActionsPane extends BorderPane {
                         """, progress);
                 first = false;
             }
+            return null;
+        });
+    }
+
+    private VBox assemblyStatusAction() {
+        VBox box = actionCard("Обновить ход сборки", "Меняет статус этапа сборки. Когда все этапы завершены, изделие переходит на испытания.");
+        GridPane grid = UiUtil.formGrid();
+
+        ComboBox<LookupOption> productBox = lookupBox("product", true);
+        ComboBox<LookupOption> progressBox = new ComboBox<>();
+        ComboBox<String> statusBox = enumBox(AppCatalog.ASSEMBLY_STEP_STATUSES, "completed");
+        DatePicker startDate = new DatePicker(LocalDate.now());
+        DatePicker endDate = new DatePicker(LocalDate.now());
+
+        productBox.valueProperty().addListener((ignored, oldValue, newValue) ->
+                loadAssemblyProgress(newValue == null ? null : newValue.id(), progressBox));
+        loadAssemblyProgress(productBox.getValue() == null ? null : productBox.getValue().id(), progressBox);
+
+        int row = 0;
+        UiUtil.addFormRow(grid, row++, "Изделие *", productBox);
+        UiUtil.addFormRow(grid, row++, "Этап сборки *", progressBox);
+        UiUtil.addFormRow(grid, row++, "Новый статус *", statusBox);
+        UiUtil.addFormRow(grid, row++, "Дата начала", startDate);
+        UiUtil.addFormRow(grid, row, "Дата окончания", endDate);
+
+        Button save = primaryButton("Обновить сборку");
+        save.setOnAction(event -> {
+            try {
+                updateAssemblyProgress(
+                        requiredLookup(progressBox, "Этап сборки"),
+                        requiredLookup(productBox, "Изделие"),
+                        statusBox.getValue(),
+                        startDate.getValue(),
+                        endDate.getValue());
+                loadAssemblyProgress(productBox.getValue() == null ? null : productBox.getValue().id(), progressBox);
+                UiUtil.info("Сборка обновлена", "Статус этапа сохранен. Статус изделия пересчитан по состоянию этапов.");
+            } catch (IllegalArgumentException e) {
+                UiUtil.error("Проверьте данные", e.getMessage());
+            } catch (SQLException e) {
+                UiUtil.error("Не удалось обновить сборку", DbErrors.userMessage(e));
+            }
+        });
+
+        box.getChildren().addAll(grid, actionButtons(save));
+        return box;
+    }
+
+    private void loadAssemblyProgress(Object productId, ComboBox<LookupOption> progressBox) {
+        progressBox.getItems().clear();
+        if (productId == null) {
+            return;
+        }
+        try {
+            QueryResult result = database.query("""
+                    SELECT apr.progress_id AS id,
+                           'Этап ' || ap.step_order || ': ' || wt.name || ' / ' || s.name || ' / ' ||
+                           CASE apr.status::text
+                               WHEN 'pending' THEN 'ожидает'
+                               WHEN 'in_progress' THEN 'в работе'
+                               WHEN 'completed' THEN 'завершено'
+                               ELSE apr.status::text
+                           END AS label
+                    FROM assembly_progress apr
+                    JOIN assembly_plan ap ON ap.plan_step_id = apr.plan_step_id
+                                         AND ap.product_type_id = apr.product_type_id
+                    JOIN work_type wt ON wt.work_type_id = ap.work_type_id
+                    JOIN section s ON s.section_id = ap.section_id
+                    WHERE apr.product_id = :product_id
+                    ORDER BY ap.step_order
+                    """, Map.of("product_id", productId));
+            for (Map<String, Object> row : result.rows()) {
+                progressBox.getItems().add(new LookupOption(row.get("id"), Objects.toString(row.get("label"), "")));
+            }
+            progressBox.getSelectionModel().selectFirst();
+        } catch (SQLException e) {
+            UiUtil.error("Не удалось загрузить этапы сборки", DbErrors.userMessage(e));
+        }
+    }
+
+    private void updateAssemblyProgress(Object progressId, Object productId, String status, LocalDate start, LocalDate end) throws SQLException {
+        Date startValue = null;
+        Date endValue = null;
+        if ("pending".equals(status)) {
+            startValue = null;
+            endValue = null;
+        } else if ("in_progress".equals(status)) {
+            if (start == null) {
+                throw new IllegalArgumentException("Для статуса 'В работе' укажите дату начала.");
+            }
+            startValue = Date.valueOf(start);
+        } else if ("completed".equals(status)) {
+            if (start == null || end == null) {
+                throw new IllegalArgumentException("Для завершенного этапа укажите дату начала и дату окончания.");
+            }
+            if (end.isBefore(start)) {
+                throw new IllegalArgumentException("Дата окончания не может быть раньше даты начала.");
+            }
+            startValue = Date.valueOf(start);
+            endValue = Date.valueOf(end);
+        }
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("progress_id", progressId);
+        params.put("status", status);
+        params.put("start_date", startValue);
+        params.put("end_date", endValue);
+        database.transaction(connection -> {
+            database.update(connection, """
+                    UPDATE assembly_progress
+                    SET status = CAST(:status AS assembly_step_status_enum),
+                        start_date = :start_date,
+                        end_date = :end_date
+                    WHERE progress_id = :progress_id
+                    """, params);
+
+            QueryResult summary = database.query(connection, """
+                    SELECT COUNT(*) AS total,
+                           COUNT(*) FILTER (WHERE status = 'completed') AS completed,
+                           COUNT(*) FILTER (WHERE status = 'in_progress') AS in_progress,
+                           MAX(end_date) AS assembly_end
+                    FROM assembly_progress
+                    WHERE product_id = :product_id
+                    """, Map.of("product_id", productId));
+            Map<String, Object> row = summary.rows().getFirst();
+            long total = ((Number) row.get("total")).longValue();
+            long completed = ((Number) row.get("completed")).longValue();
+            String productStatus = total > 0 && total == completed ? "in_testing" : "in_assembly";
+            Map<String, Object> product = new HashMap<>();
+            product.put("product_id", productId);
+            product.put("status", productStatus);
+            product.put("assembly_end_date", "in_testing".equals(productStatus) ? row.get("assembly_end") : null);
+            database.update(connection, """
+                    UPDATE product
+                    SET status = CAST(:status AS product_status_enum),
+                        assembly_end_date = :assembly_end_date
+                    WHERE product_id = :product_id
+                    """, product);
             return null;
         });
     }
@@ -447,6 +770,139 @@ public final class QuickActionsPane extends BorderPane {
         });
     }
 
+    private VBox testStatusAction() {
+        VBox box = actionCard("Изменить статус испытания", "Запускает, завершает или возвращает испытание в ожидание с корректными датами.");
+        GridPane grid = UiUtil.formGrid();
+
+        ComboBox<LookupOption> testBox = lookupBox("test", true);
+        ComboBox<String> statusBox = enumBox(AppCatalog.TEST_STATUSES, "in_progress");
+
+        int row = 0;
+        UiUtil.addFormRow(grid, row++, "Испытание *", testBox);
+        UiUtil.addFormRow(grid, row, "Новый статус *", statusBox);
+
+        Button save = primaryButton("Обновить испытание");
+        save.setOnAction(event -> {
+            try {
+                updateTestStatus(requiredLookup(testBox, "Испытание"), statusBox.getValue());
+                testBox.getItems().clear();
+                testBox.getItems().addAll(lookupBox("test", true).getItems());
+                testBox.getSelectionModel().selectFirst();
+                UiUtil.info("Испытание обновлено", "Статус испытания сохранен. Если все испытания изделия пройдены, изделие будет завершено.");
+            } catch (IllegalArgumentException e) {
+                UiUtil.error("Проверьте данные", e.getMessage());
+            } catch (SQLException e) {
+                UiUtil.error("Не удалось обновить испытание", DbErrors.userMessage(e));
+            }
+        });
+
+        box.getChildren().addAll(grid, actionButtons(save));
+        return box;
+    }
+
+    private void updateTestStatus(Object testId, String status) throws SQLException {
+        QueryResult current = database.query("""
+                SELECT test_id, product_id, status, start_datetime
+                FROM test
+                WHERE test_id = :test_id
+                """, Map.of("test_id", testId));
+        if (current.rows().isEmpty()) {
+            throw new IllegalArgumentException("Испытание не найдено. Обновите список и выберите испытание заново.");
+        }
+        Map<String, Object> row = current.rows().getFirst();
+        Object productId = row.get("product_id");
+        Object oldStart = row.get("start_datetime");
+
+        Timestamp start = null;
+        Timestamp end = null;
+        if ("pending".equals(status)) {
+            start = null;
+            end = null;
+        } else if ("in_progress".equals(status)) {
+            start = oldStart instanceof Timestamp timestamp ? timestamp : Timestamp.valueOf(LocalDateTime.now());
+        } else if ("passed".equals(status) || "failed".equals(status)) {
+            if (oldStart == null) {
+                throw new IllegalArgumentException("Сначала переведите испытание в статус 'В работе', затем завершайте его.");
+            }
+            start = oldStart instanceof Timestamp timestamp ? timestamp : Timestamp.valueOf(LocalDateTime.now().minusMinutes(1));
+            end = Timestamp.valueOf(LocalDateTime.now());
+        }
+
+        Map<String, Object> params = new HashMap<>();
+        params.put("test_id", testId);
+        params.put("status", status);
+        params.put("start_datetime", start);
+        params.put("end_datetime", end);
+        database.transaction(connection -> {
+            database.update(connection, """
+                    UPDATE test
+                    SET status = CAST(:status AS test_status_enum),
+                        start_datetime = :start_datetime,
+                        end_datetime = :end_datetime
+                    WHERE test_id = :test_id
+                    """, params);
+
+            QueryResult summary = database.query(connection, """
+                    SELECT COUNT(*) AS total,
+                           COUNT(*) FILTER (WHERE status = 'passed') AS passed
+                    FROM test
+                    WHERE product_id = :product_id
+                    """, Map.of("product_id", productId));
+            Map<String, Object> summaryRow = summary.rows().getFirst();
+            long total = ((Number) summaryRow.get("total")).longValue();
+            long passed = ((Number) summaryRow.get("passed")).longValue();
+            if (total > 0 && total == passed) {
+                database.update(connection, """
+                        UPDATE product
+                        SET status = 'completed'
+                        WHERE product_id = :product_id
+                        """, Map.of("product_id", productId));
+            } else {
+                database.update(connection, """
+                        UPDATE product
+                        SET status = 'in_testing'
+                        WHERE product_id = :product_id
+                          AND status <> 'in_assembly'
+                        """, Map.of("product_id", productId));
+            }
+            return null;
+        });
+    }
+
+    private VBox equipmentStatusAction() {
+        VBox box = actionCard("Изменить состояние оборудования", "Позволяет вывести оборудование на обслуживание, вернуть в работу или списать.");
+        GridPane grid = UiUtil.formGrid();
+
+        ComboBox<LookupOption> equipmentBox = lookupBox("equipment", true);
+        ComboBox<String> statusBox = enumBox(AppCatalog.EQUIPMENT_STATUSES, "operational");
+
+        int row = 0;
+        UiUtil.addFormRow(grid, row++, "Оборудование *", equipmentBox);
+        UiUtil.addFormRow(grid, row, "Новое состояние *", statusBox);
+
+        Button save = primaryButton("Обновить оборудование");
+        save.setOnAction(event -> {
+            try {
+                database.update("""
+                        UPDATE equipment
+                        SET status = CAST(:status AS equipment_status_enum)
+                        WHERE equipment_id = :equipment_id
+                        """, Map.of("equipment_id", requiredLookup(equipmentBox, "Оборудование"), "status", statusBox.getValue()));
+                equipmentBox.getItems().clear();
+                equipmentBox.getItems().addAll(lookupBox("equipment", true).getItems());
+                equipmentBox.getSelectionModel().selectFirst();
+                UiUtil.info("Оборудование обновлено", "Новое состояние оборудования сохранено.");
+            } catch (IllegalArgumentException e) {
+                UiUtil.error("Проверьте данные", e.getMessage());
+            } catch (SQLException e) {
+                UiUtil.error("Не удалось обновить оборудование", DbErrors.userMessage(e));
+            }
+        });
+
+        box.getChildren().addAll(grid, actionButtons(save));
+        return box;
+    }
+
     private void buildEmployeeSubtype(VBox box, Map<String, Node> editors, String type) {
         box.getChildren().clear();
         editors.clear();
@@ -515,6 +971,180 @@ public final class QuickActionsPane extends BorderPane {
             values.put("brigade_id", brigade.getValue() == null ? null : brigade.getValue().id());
         }
         return values;
+    }
+
+    private ComboBox<LookupOption> activeEmployeeBox() {
+        return lookupBoxSql("""
+                SELECT e.employee_id AS id,
+                       e.last_name || ' ' || e.first_name || COALESCE(' ' || e.middle_name, '')
+                       || ' / ' || CASE e.employee_type::text
+                           WHEN 'engineer' THEN 'инженер'
+                           WHEN 'technologist' THEN 'технолог'
+                           WHEN 'technician' THEN 'техник'
+                           WHEN 'worker' THEN 'рабочий'
+                           ELSE e.employee_type::text
+                       END AS label
+                FROM employee e
+                WHERE e.dismissal_date IS NULL
+                ORDER BY e.last_name, e.first_name, e.middle_name
+                """, true);
+    }
+
+    private ComboBox<LookupOption> lookupBoxSql(String sql, boolean required) {
+        ComboBox<LookupOption> box = new ComboBox<>();
+        box.setMaxWidth(Double.MAX_VALUE);
+        try {
+            if (!required) {
+                box.getItems().add(LookupOption.EMPTY);
+            }
+            box.getItems().addAll(database.lookup(sql));
+            box.getSelectionModel().selectFirst();
+        } catch (SQLException e) {
+            UiUtil.error("Не удалось загрузить справочник", DbErrors.userMessage(e));
+        }
+        return box;
+    }
+
+    private void loadSectionsForWorkshop(Object workshopId, ComboBox<LookupOption> sectionBox, ComboBox<LookupOption> brigadeBox) {
+        sectionBox.getItems().clear();
+        sectionBox.getItems().add(LookupOption.EMPTY);
+        brigadeBox.getItems().clear();
+        brigadeBox.getItems().add(LookupOption.EMPTY);
+        if (workshopId == null) {
+            sectionBox.getSelectionModel().selectFirst();
+            brigadeBox.getSelectionModel().selectFirst();
+            return;
+        }
+        try {
+            QueryResult result = database.query("""
+                    SELECT section_id AS id, name AS label
+                    FROM section
+                    WHERE workshop_id = :workshop_id
+                    ORDER BY name
+                    """, Map.of("workshop_id", workshopId));
+            for (Map<String, Object> row : result.rows()) {
+                sectionBox.getItems().add(new LookupOption(row.get("id"), Objects.toString(row.get("label"), "")));
+            }
+            sectionBox.getSelectionModel().selectFirst();
+            brigadeBox.getSelectionModel().selectFirst();
+        } catch (SQLException e) {
+            UiUtil.error("Не удалось загрузить участки", DbErrors.userMessage(e));
+        }
+    }
+
+    private void loadBrigadesForSection(Object sectionId, ComboBox<LookupOption> brigadeBox, boolean required) {
+        brigadeBox.getItems().clear();
+        if (!required) {
+            brigadeBox.getItems().add(LookupOption.EMPTY);
+        }
+        if (sectionId == null) {
+            brigadeBox.getSelectionModel().selectFirst();
+            return;
+        }
+        try {
+            QueryResult result = database.query("""
+                    SELECT brigade_id AS id, name AS label
+                    FROM brigade
+                    WHERE section_id = :section_id
+                    ORDER BY name
+                    """, Map.of("section_id", sectionId));
+            for (Map<String, Object> row : result.rows()) {
+                brigadeBox.getItems().add(new LookupOption(row.get("id"), Objects.toString(row.get("label"), "")));
+            }
+            brigadeBox.getSelectionModel().selectFirst();
+        } catch (SQLException e) {
+            UiUtil.error("Не удалось загрузить бригады", DbErrors.userMessage(e));
+        }
+    }
+
+    private Map<String, Object> loadEmployeeState(Object employeeId) throws SQLException {
+        QueryResult result = database.query("""
+                SELECT employee_id,
+                       employee_type::text AS employee_type,
+                       workshop_id,
+                       hire_date,
+                       dismissal_date
+                FROM employee
+                WHERE employee_id = :employee_id
+                """, Map.of("employee_id", employeeId));
+        if (result.rows().isEmpty()) {
+            throw new IllegalArgumentException("Сотрудник не найден. Обновите список и выберите сотрудника заново.");
+        }
+        return result.rows().getFirst();
+    }
+
+    private Object currentSection(Object employeeId) throws SQLException {
+        QueryResult result = database.query("""
+                SELECT COALESCE(m.section_id, b.section_id) AS section_id
+                FROM employee e
+                LEFT JOIN master m ON m.employee_id = e.employee_id
+                LEFT JOIN worker wr ON wr.employee_id = e.employee_id
+                LEFT JOIN brigade b ON b.brigade_id = wr.brigade_id
+                WHERE e.employee_id = :employee_id
+                """, Map.of("employee_id", employeeId));
+        return result.rows().isEmpty() ? null : result.rows().getFirst().get("section_id");
+    }
+
+    private boolean isHead(Object employeeId) throws SQLException {
+        QueryResult result = database.query("""
+                SELECT EXISTS (
+                    SELECT 1 FROM workshop WHERE head_id = :employee_id
+                    UNION ALL
+                    SELECT 1 FROM section WHERE head_id = :employee_id
+                ) AS ok
+                """, Map.of("employee_id", employeeId));
+        Object ok = result.rows().getFirst().get("ok");
+        return ok instanceof Boolean bool && bool;
+    }
+
+    private boolean isMaster(Object employeeId) throws SQLException {
+        QueryResult result = database.query("""
+                SELECT EXISTS (SELECT 1 FROM master WHERE employee_id = :employee_id) AS ok
+                """, Map.of("employee_id", employeeId));
+        Object ok = result.rows().getFirst().get("ok");
+        return ok instanceof Boolean bool && bool;
+    }
+
+    private void validateBrigadeTarget(Object brigadeId, Object workshopId, Object sectionId) throws SQLException {
+        Map<String, Object> params = new HashMap<>();
+        params.put("brigade_id", brigadeId);
+        params.put("workshop_id", workshopId);
+        params.put("section_id", sectionId);
+        QueryResult result = database.query("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM brigade b
+                    JOIN section s ON s.section_id = b.section_id
+                    WHERE b.brigade_id = :brigade_id
+                      AND s.workshop_id = :workshop_id
+                      AND (:section_id IS NULL OR s.section_id = :section_id)
+                ) AS ok
+                """, params);
+        Object ok = result.rows().getFirst().get("ok");
+        if (!(ok instanceof Boolean bool) || !bool) {
+            throw new IllegalArgumentException("Выбранная бригада должна относиться к выбранному цеху и участку.");
+        }
+    }
+
+    private boolean isForemanOutsideTarget(Object employeeId, Object targetBrigadeId) throws SQLException {
+        QueryResult result = database.query("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM brigade
+                    WHERE foreman_id = :employee_id
+                      AND brigade_id <> :brigade_id
+                ) AS ok
+                """, Map.of("employee_id", employeeId, "brigade_id", targetBrigadeId));
+        Object ok = result.rows().getFirst().get("ok");
+        return ok instanceof Boolean bool && bool;
+    }
+
+    private boolean isForeman(Object employeeId) throws SQLException {
+        QueryResult result = database.query("""
+                SELECT EXISTS (SELECT 1 FROM brigade WHERE foreman_id = :employee_id) AS ok
+                """, Map.of("employee_id", employeeId));
+        Object ok = result.rows().getFirst().get("ok");
+        return ok instanceof Boolean bool && bool;
     }
 
     private VBox actionCard(String title, String description) {

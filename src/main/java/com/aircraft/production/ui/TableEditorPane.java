@@ -205,7 +205,7 @@ public final class TableEditorPane extends BorderPane {
     private String selectSql(TableConfig config) {
         List<String> parts = new ArrayList<>();
         for (ColumnConfig column : config.columns()) {
-            String rawExpression = "t." + column.name();
+            String rawExpression = "src." + column.name();
             parts.add(rawExpression + " AS " + quoteAlias(rawAlias(column)));
             String displayExpression = column.kind() == ColumnKind.LOOKUP && column.displaySql() != null
                     ? String.format(column.displaySql(), rawExpression)
@@ -213,7 +213,7 @@ public final class TableEditorPane extends BorderPane {
             parts.add(displayExpression + " AS " + quoteAlias(displayAlias(column)));
         }
         return "SELECT " + String.join(",\n       ", parts)
-                + "\nFROM " + config.tableName() + " t"
+                + "\nFROM " + config.tableName() + " src"
                 + (config.orderBy() == null || config.orderBy().isBlank() ? "" : "\nORDER BY " + config.orderBy());
     }
 
